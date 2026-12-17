@@ -7,6 +7,7 @@ import path from "path";
 import { z } from "zod";
 import { stripJsonComments } from "./strip-json-comments.util";
 import { entriesOf, valuesOf } from "./utils";
+import { useState } from "react";
 
 const home = os.homedir();
 
@@ -97,6 +98,7 @@ type ProjectWorktree = {
 type ProjectDirectory = ProjectWorktree & {
   name: string;
   remoteUrl: RemoteGitUrl | null;
+  keywords: string[];
 };
 
 const cleanProjectDirectoryDisplay = (directory: string, stripRoots: string[]) => {
@@ -107,6 +109,11 @@ const cleanProjectDirectoryDisplay = (directory: string, stripRoots: string[]) =
       break;
     }
   }
+  if (cleanedDirectory.split("/").length > 2) {
+    const parentFolder = path.basename(path.dirname(cleanedDirectory));
+    cleanedDirectory = cleanedDirectory.replace(parentFolder, "...");
+  }
+
   return cleanedDirectory.replace(home, "~");
 };
 
@@ -273,6 +280,12 @@ const getProjects = async (configData: ConfigData): Promise<ProjectDirectory[] |
           .filter((worktree) => worktree.isGitRepo || configData.explicitProjectsMap.has(config.root))
           .map((worktree) => ({
             name: projectName,
+            keywords: [
+              projectName,
+              ...(worktree.branch?.split(/\W|_/) || []),
+              worktree.branch || "",
+              worktree.directory,
+            ].map((keyword) => keyword.toLowerCase()),
             remoteUrl,
             ...worktree,
           })),
@@ -421,30 +434,40 @@ export default function Command() {
     return { config, projects };
   });
 
-  const projects = projectsResult?.data?.projects;
+  const [searchRawText, setSearchRawText] = useState("");
+  const searchTerms = searchRawText.toLowerCase().split(/\s+/);
+
   const stripRoots = projectsResult?.data?.config?.stripRoots || [];
+  const projects = projectsResult?.data?.projects;
+  const filteredProjects = projects?.filter((project) => {
+    return searchTerms.every((term) => project.keywords.some((keyword) => keyword.includes(term)));
+  });
 
   return (
-    <List isLoading={projectsResult?.isLoading}>
-      {projects?.length ? (
-        projects.map((project) => (
+    <List isLoading={projectsResult?.isLoading} onSearchTextChange={setSearchRawText}>
+      {filteredProjects && filteredProjects.length ? (
+        filteredProjects.map((project) => (
           <List.Item
             key={project.name + project.directory}
             title={
               project.name.replace(/_|-/g, " ") + (project.isDirty ? " 🚧" : "") + (project.isMainWorktree ? " 📍" : "")
             }
-            subtitle={`<${project.branch}>   ${cleanProjectDirectoryDisplay(project.directory, stripRoots)}`}
-            keywords={[
-              project.name,
-              ...(project.branch?.split(/\W|_/) || []),
-              project.branch || "",
-              ...cleanProjectDirectoryDisplay(project.directory, stripRoots).split("/"),
-            ]}
+            subtitle={`${project.branch}`}
             actions={<ProjectActionPanel project={project} onDelete={() => projectsResult.revalidate()} />}
+            accessories={[
+              {
+                text: `${cleanProjectDirectoryDisplay(project.directory, stripRoots)}`,
+              },
+            ]}
           />
         ))
       ) : (
-        <List.EmptyView title="No Projects" description={`Try and add some to the config file at ${configFilePath}`} />
+        <List.EmptyView
+          title={filteredProjects ? "No Matching Projects" : "No Projects"}
+          description={
+            filteredProjects ? `Adjust your filter` : `Try and add some to the config file at ${configFilePath}`
+          }
+        />
       )}
     </List>
   );
